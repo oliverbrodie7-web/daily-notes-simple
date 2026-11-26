@@ -332,7 +332,7 @@ export function SettingsScreen({
       <div className="settings-card">
         <h2 className="section-heading">Email template</h2>
         <p className="settings-sub">
-          This is the wording used for the emails drafted at 7:30 pm each night.
+          This is the wording used for the emails drafted at 11:30 pm each night.
         </p>
 
         {loading ? (

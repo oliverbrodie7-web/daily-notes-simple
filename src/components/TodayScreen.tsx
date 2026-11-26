@@ -1041,7 +1041,7 @@ export function TodayScreen() {
       ) : null}
 
       <p className="today-strip">
-        <strong>7:30 pm tonight:</strong> these notes collate automatically and land on the Output
+        <strong>11:30 pm tonight:</strong> these notes collate automatically and land on the Output
         screen.
       </p>
 

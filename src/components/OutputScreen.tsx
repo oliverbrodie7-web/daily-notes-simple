@@ -222,7 +222,7 @@ export function OutputScreen() {
           The output could not be loaded. Please try again.
         </p>
       ) : noBatches ? (
-        <p className="output-message">Nothing yet. Your first batch appears after 7:30 pm.</p>
+        <p className="output-message">Nothing yet. Your first batch appears after 11:30 pm.</p>
       ) : notes !== null && notes.length === 0 ? (
         <p className="output-message">Nothing collated on this date.</p>
       ) : (
