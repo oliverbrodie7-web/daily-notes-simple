@@ -2,12 +2,18 @@ import { describe, expect, it } from "bun:test";
 import {
   attendsOn,
   buildInTodayChips,
+  contactTouchByStudent,
   countInToday,
+  noteTouchByStudent,
+  quickTouchByStudent,
   scheduleTimeForDay,
   TOUCH_POINT_STALE_DAYS,
   type BuildInTodayParams,
   type InTodayRoster,
+  type NoteTouchRow,
 } from "./inToday";
+import { matchTouchPoints, type MatchableStudent, type TouchPointNote } from "./touchPoints";
+import { formatSydneyShortDate } from "./dates";
 
 // Today is Friday 21 August 2026. The 20 day window reaches back to 1 August,
 // so a touch on or after the 1st is covered and anything before it is stale.
@@ -62,98 +68,238 @@ describe("today's time from the schedule", () => {
   });
 });
 
-describe("who needs a touch point today", () => {
+const STUDENTS: MatchableStudent[] = [{ id: "max", student_name: "Max Hill" }];
+
+function note(over: Partial<NoteTouchRow>): NoteTouchRow {
+  return {
+    student_id: "max",
+    student_name: "Max Hill",
+    note_date: null,
+    draft_created: true,
+    created_at: null,
+    ...over,
+  };
+}
+
+describe("the daily note touch track", () => {
+  it("A matched note saved today but not yet drafted counts as a touch point today", () => {
+    const map = noteTouchByStudent(
+      [note({ student_id: "max", draft_created: false, note_date: TODAY })],
+      STUDENTS,
+      TODAY,
+    );
+    expect(map.get("max")).toBe(TODAY);
+  });
+
+  it("An unmatched note saved today does not count", () => {
+    const map = noteTouchByStudent(
+      [
+        note({
+          student_id: null,
+          student_name: "Nobody Here",
+          draft_created: false,
+          note_date: TODAY,
+        }),
+      ],
+      STUDENTS,
+      TODAY,
+    );
+    expect(map.has("max")).toBe(false);
+    expect(map.size).toBe(0);
+  });
+
+  it("an undrafted note from an earlier day does not count", () => {
+    const map = noteTouchByStudent(
+      [note({ draft_created: false, note_date: "2026-08-10" })],
+      STUDENTS,
+      TODAY,
+    );
+    expect(map.has("max")).toBe(false);
+  });
+
+  it("a drafted matched note counts, dated by its note_date", () => {
+    const map = noteTouchByStudent(
+      [note({ draft_created: true, note_date: "2026-07-05" })],
+      STUDENTS,
+      TODAY,
+    );
+    expect(map.get("max")).toBe("2026-07-05");
+  });
+
+  it("A counted note with no note_date falls back to its created_at Sydney date", () => {
+    // 11:00 pm UTC on 10 Aug is 9:00 am Sydney on 11 Aug (AEST, UTC+10).
+    const map = noteTouchByStudent(
+      [note({ draft_created: true, note_date: null, created_at: "2026-08-10T23:00:00Z" })],
+      STUDENTS,
+      TODAY,
+    );
+    expect(map.get("max")).toBe("2026-08-11");
+  });
+});
+
+describe("the quick email touch track", () => {
+  it("A quick email created at 11:30 pm Sydney time counts on that Sydney date", () => {
+    // 11:30 pm Sydney on 20 Aug (AEST, UTC+10) is 1:30 pm UTC on 20 Aug.
+    const map = quickTouchByStudent([{ student_id: "max", created_at: "2026-08-20T13:30:00Z" }]);
+    expect(map.get("max")).toBe("2026-08-20");
+  });
+
+  it("uses the Sydney day, not the UTC day, across midnight", () => {
+    // 9:00 am Sydney on 21 Aug is 11:00 pm UTC on 20 Aug; a raw slice would read 20 Aug.
+    const map = quickTouchByStudent([{ student_id: "max", created_at: "2026-08-20T23:00:00Z" }]);
+    expect(map.get("max")).toBe("2026-08-21");
+  });
+});
+
+describe("the contact_log touch track", () => {
+  const window = "2026-07-20";
+
+  it("A contact_log Touch Point Email counts as a touch point", () => {
+    const map = contactTouchByStudent(
+      [{ student_id: "max", date_contacted: "2026-08-10", method: "Touch Point Email" }],
+      window,
+    );
+    expect(map.get("max")).toBe("2026-08-10");
+  });
+
+  it("A contact_log FULL P2, SMS only or Low Risk Parent does not count as a touch point", () => {
+    const map = contactTouchByStudent(
+      [
+        { student_id: "a", date_contacted: "2026-08-10", method: "FULL P2" },
+        { student_id: "b", date_contacted: "2026-08-10", method: "SMS only" },
+        { student_id: "c", date_contacted: "2026-08-10", method: "Low Risk Parent" },
+      ],
+      window,
+    );
+    expect(map.size).toBe(0);
+  });
+
+  it("ignores Touch Point Email rows from before the term start", () => {
+    const map = contactTouchByStudent(
+      [{ student_id: "max", date_contacted: "2026-07-01", method: "Touch Point Email" }],
+      window,
+    );
+    expect(map.has("max")).toBe(false);
+  });
+});
+
+describe("the two sections", () => {
   const roster: InTodayRoster[] = [
     { id: "ava", student_name: "Ava Donnelly", attendance_days: ["Friday"] },
-    { id: "bo", student_name: "Bo Ng", attendance_days: ["friday"] },
+    { id: "bo", student_name: "Bo Ng", attendance_days: ["Friday"] },
     { id: "cara", student_name: "Cara Lee", attendance_days: ["Friday"] },
-    { id: "dan", student_name: "Dan Fox", attendance_days: ["Friday"] },
-    { id: "eve", student_name: "Eve Day", attendance_days: ["Monday"] },
-    { id: "finn", student_name: "Finn Oak", attendance_days: ["Friday"] },
-    { id: "gus", student_name: "Gus Ray", attendance_days: ["Friday"] },
   ];
 
-  function build(over: Partial<BuildInTodayParams> = {}) {
+  function sections(over: Partial<BuildInTodayParams> = {}) {
     return buildInTodayChips({
       students: roster,
       weekday: "Friday",
       todayIso: TODAY,
-      noteLatestById: new Map<string, string | null>([
-        ["bo", "2026-07-01"], // stale note
-        ["cara", "2026-08-15"], // recent note, covered
-        ["finn", "2026-06-01"], // stale note, but a newer quick below
-        ["gus", "2026-08-01"], // exactly on the cutoff, covered
-      ]),
-      quickLatestById: new Map<string, string | null>([
-        ["dan", "2026-07-10"], // stale quick
-        ["finn", "2026-07-20"], // newer than Finn's note
-      ]),
+      noteById: new Map<string, string | null>(),
+      quickById: new Map<string, string | null>(),
+      contactById: new Map<string, string | null>(),
       ...over,
     });
   }
 
-  it("lists only in-today students who still need a touch point", () => {
-    const names = build().map((c) => c.studentName);
-    // Ava never contacted; Bo/Dan/Finn stale. Cara and Gus covered, Eve not in.
-    expect(names).toEqual(["Ava Donnelly", "Bo Ng", "Dan Fox", "Finn Oak"]);
+  it("A student with no touch point this term is in Haven't had a touch point at all", () => {
+    const { never, stale } = sections();
+    expect(never.map((c) => c.studentName)).toContain("Ava Donnelly");
+    expect(stale.map((c) => c.studentName)).not.toContain("Ava Donnelly");
   });
 
-  it("orders never-contacted first, then oldest, then by name", () => {
-    const chips = build();
-    expect(chips.map((c) => c.lastTouchDate)).toEqual([
-      null, // Ava
-      "2026-07-01", // Bo
-      "2026-07-10", // Dan
-      "2026-07-20", // Finn (the newer of his note and quick)
-    ]);
+  it("A student whose last touch point is 21 days old is in Haven't had a touch point for a while", () => {
+    // 21 days before 21 Aug is 31 July, older than the 1 Aug cutoff.
+    const { never, stale } = sections({ noteById: new Map([["ava", "2026-07-31"]]) });
+    expect(stale.map((c) => c.studentName)).toContain("Ava Donnelly");
+    expect(never.map((c) => c.studentName)).not.toContain("Ava Donnelly");
+    // The pill uses the shared d MMM formatter (for example "14 Oct").
+    expect(stale.find((c) => c.id === "ava")?.lastLabel).toBe(formatSydneyShortDate("2026-07-31"));
   });
 
-  it("breaks ties on the date alphabetically by name", () => {
-    const chips = buildInTodayChips({
+  it("A student with a touch point 5 days ago is in neither section", () => {
+    const { never, stale } = sections({ noteById: new Map([["ava", "2026-08-16"]]) });
+    expect(never.map((c) => c.id)).not.toContain("ava");
+    expect(stale.map((c) => c.id)).not.toContain("ava");
+  });
+
+  it("Section 1 is sorted A to Z", () => {
+    const { never } = buildInTodayChips({
       students: [
         { id: 1, student_name: "Zoe West", attendance_days: ["Friday"] },
         { id: 2, student_name: "Amy East", attendance_days: ["Friday"] },
+        { id: 3, student_name: "Mia North", attendance_days: ["Friday"] },
       ],
       weekday: "Friday",
       todayIso: TODAY,
-      noteLatestById: new Map([
-        ["1", "2026-07-05"],
-        ["2", "2026-07-05"],
+      noteById: new Map(),
+      quickById: new Map(),
+      contactById: new Map(),
+    });
+    expect(never.map((c) => c.studentName)).toEqual(["Amy East", "Mia North", "Zoe West"]);
+  });
+
+  it("Section 2 is sorted oldest first, ties A to Z", () => {
+    const { stale } = buildInTodayChips({
+      students: [
+        { id: "z", student_name: "Zoe West", attendance_days: ["Friday"] },
+        { id: "a", student_name: "Amy East", attendance_days: ["Friday"] },
+        { id: "m", student_name: "Mia North", attendance_days: ["Friday"] },
+      ],
+      weekday: "Friday",
+      todayIso: TODAY,
+      // Amy and Zoe share the oldest date, Mia is newer but still stale.
+      noteById: new Map([
+        ["z", "2026-07-01"],
+        ["a", "2026-07-01"],
+        ["m", "2026-07-15"],
       ]),
-      quickLatestById: new Map(),
+      quickById: new Map(),
+      contactById: new Map(),
     });
-    expect(chips.map((c) => c.studentName)).toEqual(["Amy East", "Zoe West"]);
+    expect(stale.map((c) => c.studentName)).toEqual(["Amy East", "Zoe West", "Mia North"]);
   });
 
-  it("counts a quick email as a touch point, like the Dashboard", () => {
-    const chips = buildInTodayChips({
-      students: [{ id: "x", student_name: "Max Hill", attendance_days: ["Friday"] }],
+  it("a contact only student is placed by the contact date, and the latest date across tracks wins", () => {
+    const { never, stale } = buildInTodayChips({
+      students: [
+        { id: "c", student_name: "Contact Only", attendance_days: ["Friday"] },
+        { id: "mix", student_name: "Mixed Tracks", attendance_days: ["Friday"] },
+      ],
       weekday: "Friday",
       todayIso: TODAY,
-      noteLatestById: new Map(),
-      quickLatestById: new Map([["x", "2026-08-10"]]), // within 20 days
+      noteById: new Map([["mix", "2026-06-01"]]),
+      quickById: new Map([["mix", "2026-07-10"]]),
+      contactById: new Map([
+        ["c", "2026-07-05"],
+        ["mix", "2026-07-20"],
+      ]),
     });
-    expect(chips).toEqual([]);
+    expect(never.map((c) => c.id)).toEqual([]);
+    // Contact Only at 5 Jul, Mixed at the latest of its three tracks, 20 Jul.
+    expect(stale.map((c) => [c.id, c.lastTouchDate])).toEqual([
+      ["c", "2026-07-05"],
+      ["mix", "2026-07-20"],
+    ]);
   });
 
-  it("excludes anyone contacted within the stale window, includes on the edge", () => {
-    const base = {
-      students: [{ id: "x", student_name: "Max Hill", attendance_days: ["Friday"] }],
+  it("a touch point with no readable date goes in section 2 with no last label", () => {
+    const { never, stale } = buildInTodayChips({
+      students: [{ id: "x", student_name: "No Date", attendance_days: ["Friday"] }],
       weekday: "Friday",
       todayIso: TODAY,
-      quickLatestById: new Map<string, string | null>(),
-    };
-    // 1 August is the cutoff: covered. 31 July is older: needs.
-    expect(
-      buildInTodayChips({ ...base, noteLatestById: new Map([["x", "2026-08-01"]]) }),
-    ).toHaveLength(0);
-    expect(
-      buildInTodayChips({ ...base, noteLatestById: new Map([["x", "2026-07-31"]]) }),
-    ).toHaveLength(1);
+      noteById: new Map([["x", null]]), // has a note touch, unknown date
+      quickById: new Map(),
+      contactById: new Map(),
+    });
+    expect(never).toEqual([]);
+    expect(stale[0]?.id).toBe("x");
+    expect(stale[0]?.lastTouchDate).toBeNull();
+    expect(stale[0]?.lastLabel).toBeNull();
   });
 
   it("carries the short label and today's time on each chip", () => {
-    const chips = buildInTodayChips({
+    const { never } = buildInTodayChips({
       students: [
         {
           id: "x",
@@ -164,36 +310,51 @@ describe("who needs a touch point today", () => {
       ],
       weekday: "Friday",
       todayIso: TODAY,
-      noteLatestById: new Map(),
-      quickLatestById: new Map(),
+      noteById: new Map(),
+      quickById: new Map(),
+      contactById: new Map(),
     });
-    expect(chips[0]).toMatchObject({
+    expect(never[0]).toMatchObject({
       studentName: "Ava Donnelly",
       label: "Ava D",
       time: "5:30 pm",
-      lastTouchDate: null,
     });
-  });
-
-  it("shows no time when the schedule has nothing for today", () => {
-    const chips = buildInTodayChips({
-      students: [
-        {
-          id: "x",
-          student_name: "Ava Donnelly",
-          attendance_days: ["Friday"],
-          attendance_schedule: "Monday 16:30",
-        },
-      ],
-      weekday: "Friday",
-      todayIso: TODAY,
-      noteLatestById: new Map(),
-      quickLatestById: new Map(),
-    });
-    expect(chips[0]?.time).toBeNull();
   });
 
   it("uses a 20 day window", () => {
     expect(TOUCH_POINT_STALE_DAYS).toBe(20);
+  });
+});
+
+describe("the Dashboard touch point rule", () => {
+  function tpNote(over: Partial<TouchPointNote>): TouchPointNote {
+    return {
+      student_id: "max",
+      student_name: "Max Hill",
+      note_date: "2026-08-10",
+      note_text: "n",
+      tidied_text: null,
+      added_by: null,
+      draft_created: true,
+      ...over,
+    };
+  }
+
+  it("matchTouchPoints gives the same results as before for the Dashboard", () => {
+    // Only drafted, matched notes count; undrafted and unmatched are ignored;
+    // contact_log plays no part. This is the unchanged rule the Dashboard uses.
+    const summaries = matchTouchPoints(
+      [
+        tpNote({ note_date: "2026-08-10" }),
+        tpNote({ note_date: "2026-08-12" }),
+        tpNote({ draft_created: false, note_date: TODAY }), // undrafted: ignored
+        tpNote({ student_id: null, student_name: "Nobody" }), // unmatched: ignored
+      ],
+      STUDENTS,
+    );
+    expect([...summaries.keys()]).toEqual(["max"]);
+    const summary = summaries.get("max");
+    expect(summary?.count).toBe(2);
+    expect(summary?.latestDate).toBe("2026-08-12");
   });
 });

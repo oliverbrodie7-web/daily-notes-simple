@@ -1386,12 +1386,13 @@ svg {
    focus ring. */
 .in-today-chip {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
+  min-height: 44px;
   padding: 6px 11px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface-raised);
+  background: var(--surface);
   color: var(--text);
   font-size: 13px;
   font-weight: 600;
@@ -1423,6 +1424,107 @@ svg {
 
 .in-today-more:hover {
   text-decoration: underline;
+}
+
+/* A neutral line while the touch point data is still loading, so the box never
+   flashes a count or an all caught up message it cannot stand behind yet. */
+.in-today-loading {
+  margin-top: 9px;
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+/* The two inner panels, visually separate with a small gap between them. */
+.in-today-sections {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.in-today-section {
+  padding: 11px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+}
+
+/* Section 1, never contacted: the warm warning tokens. */
+.in-today-section-warning {
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+}
+
+/* Section 2, stale: the raised surface with the normal border. */
+.in-today-section-accent {
+  background: var(--surface-raised);
+  border-color: var(--border);
+}
+
+.in-today-section-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.in-today-section-icon {
+  flex: none;
+}
+
+.in-today-section-warning .in-today-section-icon {
+  color: var(--warning-ink);
+}
+
+.in-today-section-accent .in-today-section-icon {
+  color: var(--accent);
+}
+
+.in-today-section-title {
+  flex: 1;
+  min-width: 0;
+  font-family: "Fraunces", Georgia, serif;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.in-today-section-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.in-today-section-warning .in-today-section-count {
+  background: var(--warning);
+  color: var(--warning-contrast);
+}
+
+.in-today-section-accent .in-today-section-count {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.in-today-section-sub {
+  margin-top: 3px;
+  margin-bottom: 9px;
+  color: var(--text-soft);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+/* The "last 14 Oct" pill on a stale chip, in the pale accent token. */
+.in-today-chip-last {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .today-list-section {

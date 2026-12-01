@@ -6,7 +6,13 @@ import {
   sydneyTodayIso,
   sydneyWeekdayName,
 } from "../lib/dates";
-import { buildInTodayChips, countInToday } from "../lib/inToday";
+import {
+  buildInTodayChips,
+  contactTouchByStudent,
+  countInToday,
+  noteTouchByStudent,
+  quickTouchByStudent,
+} from "../lib/inToday";
 import { tallyView } from "../lib/tally";
 import { pickTermForDate, type TermRow } from "../lib/terms";
 import { matchCount, matchTouchPoints, type TouchPointNote } from "../lib/touchPoints";
@@ -101,6 +107,8 @@ export function TodayScreen() {
   // email date. Null until loaded, so the "In today" box never judges a student
   // before their contact has arrived.
   const [quickByStudent, setQuickByStudent] = useState<Map<string, string> | null>(null);
+  // contact_log "Touch Point Email" rows this term, latest date per student.
+  const [contactByStudent, setContactByStudent] = useState<Map<string, string> | null>(null);
   const [termNotes, setTermNotes] = useState<TermNote[] | null>(null);
   // Set when the term's notes or the roster could not be read. The tally
   // strip then shows nothing at all rather than a number that is not true,
@@ -224,19 +232,35 @@ export function TodayScreen() {
         .gte("created_at", windowStart)
         .order("created_at", { ascending: false });
       if (cancelled) return;
-      const quickMap = new Map<string, string>();
-      for (const row of (quickRes.data ?? []) as {
-        student_id: number | string | null;
-        created_at: string | null;
-      }[]) {
-        if (row.student_id === null || row.student_id === undefined) continue;
-        const date = row.created_at ? row.created_at.slice(0, 10) : null;
-        if (!date) continue;
-        const id = String(row.student_id);
-        const existing = quickMap.get(id);
-        if (!existing || date > existing) quickMap.set(id, date);
-      }
-      setQuickByStudent(quickMap);
+      setQuickByStudent(
+        quickTouchByStudent(
+          (quickRes.data ?? []) as {
+            student_id: number | string | null;
+            created_at: string | null;
+          }[],
+        ),
+      );
+
+      // contact_log touch points this term: only rows whose method is exactly
+      // "Touch Point Email", on or after the term start. Every other method (P2
+      // calls, SMS, Low Risk Parent and the rest) does not count. Read only.
+      const contactRes = await supabase
+        .from("contact_log")
+        .select("student_id, date_contacted, method")
+        .eq("method", "Touch Point Email")
+        .gte("date_contacted", windowStart)
+        .order("date_contacted", { ascending: false });
+      if (cancelled) return;
+      setContactByStudent(
+        contactTouchByStudent(
+          (contactRes.data ?? []) as {
+            student_id: number | string | null;
+            date_contacted: string | null;
+            method: string | null;
+          }[],
+          windowStart,
+        ),
+      );
     })();
     return () => {
       cancelled = true;
@@ -531,25 +555,27 @@ export function TodayScreen() {
     [students, todayWeekday],
   );
 
-  // The students in today who still need a touch point, worst wait first. Built
-  // only once both touch tracks are in, so a student whose contact has not
-  // loaded yet is never shown as though they had none. A note counts through
-  // matchTouchPoints; a quick email counts the same way the Dashboard counts
-  // it; a contact inside the stale window drops out.
-  const inTodayChips = useMemo(() => {
-    if (!students || touchByStudent === null || quickByStudent === null) return [];
-    const noteLatestById = new Map<string, string | null>();
-    for (const [id, summary] of touchByStudent) noteLatestById.set(id, summary.latestDate);
-    const quickLatestById = new Map<string, string | null>();
-    for (const [id, date] of quickByStudent) quickLatestById.set(id, date);
+  // The two sections for the box, or null while the touch point data is still
+  // loading so the box shows a neutral line rather than a count or an all caught
+  // up message it cannot yet stand behind. A note counts through the same
+  // drafted-and-matched rule the Dashboard uses (plus a matched note saved
+  // today), a quick email and a contact_log Touch Point Email count too, and a
+  // contact inside the stale window drops out.
+  const inTodaySections = useMemo(() => {
+    if (termDataFailed) return null;
+    if (!students || termNotes === null || quickByStudent === null || contactByStudent === null) {
+      return null;
+    }
+    const noteById = noteTouchByStudent(termNotes, students, today);
     return buildInTodayChips({
       students,
       weekday: todayWeekday,
       todayIso: today,
-      noteLatestById,
-      quickLatestById,
+      noteById,
+      quickById: quickByStudent,
+      contactById: contactByStudent,
     });
-  }, [students, touchByStudent, quickByStudent, todayWeekday, today]);
+  }, [termDataFailed, students, termNotes, quickByStudent, contactByStudent, todayWeekday, today]);
 
   // Everything the tally strip needs, worked out in one place so the numbers
   // and the bar can never be derived from different sets.
@@ -689,7 +715,7 @@ export function TodayScreen() {
       <TouchTallyStrip view={tally} />
 
       <InTodayTouchPoints
-        chips={inTodayChips}
+        sections={inTodaySections}
         weekday={todayWeekday}
         inTodayCount={inTodayCount}
         onPick={handleInTodayPick}
